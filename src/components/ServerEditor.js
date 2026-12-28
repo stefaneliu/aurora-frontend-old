@@ -19,6 +19,7 @@ import {
   deleteServer,
   editServerConfig,
 } from "../redux/actions/servers";
+import { v1AuthRequest } from "../utils/api";
 import FullScreenLoading from "./FullScreenLoading";
 
 const ServerEditor = ({ isModalOpen, setIsModalOpen }) => {
@@ -35,6 +36,22 @@ const ServerEditor = ({ isModalOpen, setIsModalOpen }) => {
   const [sshUser, setSshUser] = useState("root");
   const [sshPassword, setSshPassword] = useState("");
   const [sshPasswordNeeded, setSshPasswordNeeded] = useState(false);
+  const [keyName, setKeyName] = useState("");
+  const [keyOptions, setKeyOptions] = useState(null);
+  const [keyError, setKeyError] = useState(false);
+  useEffect(() => {
+    if (!isModalOpen) return;
+    let active = true;
+    setKeyError(false);
+    setKeyOptions(null);
+    v1AuthRequest({ method: "get", url: "/ssh-key-names" })
+      .then(({ data }) => {
+        if (!Array.isArray(data)) throw new Error();
+        if (active) setKeyOptions(data);
+      })
+      .catch(() => { if (active) setKeyError(true); });
+    return () => { active = false; };
+  }, [isModalOpen]);
   const [sudoPassword, setSudoPassword] = useState("");
   const [sudoPasswordNeeded, setSudoPasswordNeeded] = useState(false);
   const [isDelete, setIsDelete] = useState(false);
@@ -51,10 +68,12 @@ const ServerEditor = ({ isModalOpen, setIsModalOpen }) => {
   const validForm = () =>
     isDelete ||
     (validName() &&
+      keyOptions && (!keyName || keyOptions.includes(keyName)) &&
       validAddress() &&
       validAnsibleName() &&
       validAnsibleHost() &&
-      validAnsiblePort());
+      validAnsiblePort() &&
+      (!sshPasswordNeeded || !!sshPassword || !!(server && server.ssh_password)));
 
   const submitForm = () => {
     setIsModalOpen(false);
@@ -66,6 +85,7 @@ const ServerEditor = ({ isModalOpen, setIsModalOpen }) => {
         address,
         ansible_name: ansibleName,
         ansible_user: sshUser,
+        ssh_key_name: keyName || null,
       };
       if (ansibleHost) data.ansible_host = ansibleHost;
       if (ansiblePort) data.ansible_port = ansiblePort;
@@ -108,6 +128,7 @@ const ServerEditor = ({ isModalOpen, setIsModalOpen }) => {
     setSudoPassword("");
     setSshPasswordNeeded(false);
     setSudoPasswordNeeded(false);
+    setKeyName((server && server.ssh_key_name) || "");
     if (server) {
       setName(server.name);
       setAddress(server.address);
@@ -228,29 +249,43 @@ const ServerEditor = ({ isModalOpen, setIsModalOpen }) => {
                     </div>
                   </div>
                 </Label>
-                <Label className="mt-1">
-                  <div className="flex flex-row justify-between items-center">
-                    <span>SSH密码</span>
-                    <div>
-                      <Input
-                        type="checkbox"
-                        className="mr-1"
-                        checked={!sshPasswordNeeded}
-                        onChange={() => setSshPasswordNeeded(!sshPasswordNeeded)}
-                      />
-                      <span>不需要SSH密码</span>
-                    </div>
-                  </div>
-                  <Input
-                    className="mt-1"
-                    type="password"
-                    placeholder={"可为空，默认使用ssh key"}
-                    value={sshPassword}
-                    valid={sshPasswordNeeded ? () => !sshPassword || sshPassword.length >= 6 : undefined}
-                    disabled={!sshPasswordNeeded}
-                    onChange={(e) => setSshPassword(e.target.value)}
-                  />
-                </Label>
+                <div className="mt-1">
+                  <Label>
+                    <span>SSH 登录方式</span>
+                    <select
+                      className="block w-full mt-1 p-2 rounded border bg-transparent"
+                      value={keyName ? "file:" + keyName : sshPasswordNeeded ? "password" : "key"}
+                      onChange={(e) => {
+                        setKeyName(e.target.value.startsWith("file:") ? e.target.value.slice(5) : "");
+                        setSshPasswordNeeded(e.target.value === "password");
+                        setSshPassword("");
+                      }}
+                    >
+                      <option value="key">面板全局密钥</option>
+                      {keyName && !(keyOptions || []).includes(keyName) && (
+                        <option disabled value={"file:" + keyName}>不可用：{keyName}</option>
+                      )}
+                      {(keyOptions || []).map(alias => (
+                        <option key={alias} value={"file:" + alias}>独立密钥 · {alias}</option>
+                      ))}
+                      <option value="password">SSH 密码</option>
+                    </select>
+                  </Label>
+                  {keyError && <p role="alert">无法读取密钥列表，请检查后端版本和权限。</p>}
+                  {sshPasswordNeeded ? (
+                    <Input
+                      className="mt-1"
+                      type="password"
+                      placeholder={server && server.ssh_password ? "留空保留已有密码" : "请输入 SSH 密码"}
+                      value={sshPassword}
+                      onChange={(e) => setSshPassword(e.target.value)}
+                    />
+                  ) : (
+                    <p className="text-sm mt-1">
+                      请先将对应的公钥添加到目标服务器。保存后会清除该服务器在面板中保存的 SSH 密码。
+                    </p>
+                  )}
+                </div>
                 <Label className="mt-1">
                   <div className="flex flex-row justify-between items-center">
                     <span>SUDO密码</span>
